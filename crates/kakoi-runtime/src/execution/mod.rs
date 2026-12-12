@@ -10,10 +10,10 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use crate::preparation::{launch_failure as failure, record, IoInput};
-use crate::running::{Control, Started};
+use crate::running::Started;
 use crate::{
     ipc, Cleanup, DiagnosticRecord, Dispatch, ErrorKind, ExitReason, MainOutcome, NetworkCleanup,
-    Phase, PrepareError, ProcessCleanup, RunOutcome, StartError,
+    Phase, PrepareError, StartError,
 };
 use kakoi_linux::retained_mounts::{Identity, RetainedMount};
 use kakoi_plan::plan::Plan;
@@ -21,6 +21,7 @@ use kakoi_plan::plan::Plan;
 mod init;
 mod launch;
 mod protocol;
+mod supervision;
 
 use launch::{launch, Launched};
 pub(crate) use protocol::INIT_FD;
@@ -256,152 +257,13 @@ pub(crate) fn run_worker(
         return Err(prepare_failure(cause));
     }
     drop(pipes);
-    let mut reason = ExitReason::Completed;
-    let mut stopping = false;
-    let mut owner_lost = false;
-    let mut control_lost = false;
-    let mut main = MainOutcome::Unknown;
-    let mut network_cleanup = NetworkCleanup::NotApplicable;
-    let mut network_diagnostics = Vec::new();
-    let outcome = loop {
-        events.flush();
-        if kakoi_linux::supervisor_signals::take_shutdown_requested() && !stopping {
-            reason = strongest_reason(reason, ExitReason::StopRequested);
-            stopping = true;
-            network_cleanup = begin_stop(
-                &mut network,
-                &mut network_diagnostics,
-                &mut child,
-                &init_control,
-                &mut events,
-            );
-        }
-        if !stopping {
-            if let Some(session) = &mut network {
-                if let Err(cause) = session.poll() {
-                    if session.state() == kakoi_net::session::SessionState::Unsafe {
-                        network_diagnostics.push(record(&cause));
-                        reason = ExitReason::InfrastructureFailure;
-                        stopping = true;
-                        events.emit(crate::RunEventKind::Status(crate::RunStatus::Stopping));
-                        network_cleanup = close_network(&mut network, &mut network_diagnostics);
-                        let _ = child.0.kill();
-                    }
-                }
-            }
-        }
-        if let Some(session) = &mut network {
-            while let Some((notification, missed)) = session.take_state_notification() {
-                events.next = events.next.saturating_add(missed);
-                events.emit(network_event(notification));
-            }
-        }
-        let init_ready = poll(&init_control, 20).map_err(prepare_failure)?;
-        if !owner_lost && poll(owner, 0).map_err(prepare_failure)? {
-            owner_lost = true;
-            reason = strongest_reason(reason, ExitReason::OwnerLost);
-            if !stopping {
-                stopping = true;
-                network_cleanup = begin_stop(
-                    &mut network,
-                    &mut network_diagnostics,
-                    &mut child,
-                    &init_control,
-                    &mut events,
-                );
-            }
-        }
-        if !control_lost && poll(control, 0).map_err(prepare_failure)? {
-            let observed = match ipc::recv::<Control>(control) {
-                Ok((Control::Stop, fds)) if fds.is_empty() => ExitReason::StopRequested,
-                _ => {
-                    control_lost = true;
-                    ExitReason::InfrastructureFailure
-                }
-            };
-            reason = strongest_reason(reason, observed);
-            if !stopping {
-                stopping = true;
-                network_cleanup = begin_stop(
-                    &mut network,
-                    &mut network_diagnostics,
-                    &mut child,
-                    &init_control,
-                    &mut events,
-                );
-            }
-        }
-        if init_ready {
-            match ipc::recv::<InitReply>(&init_control) {
-                Ok((InitReply::Main(observed), fds)) if fds.is_empty() => {
-                    main = observed;
-                    stopping = true;
-                    events.emit(crate::RunEventKind::Status(crate::RunStatus::Stopping));
-                    let retained =
-                        ipc::send(result, &crate::running::ResultUpdate::Main(main), &[])
-                            .and_then(|()| ipc::recv::<()>(result));
-                    // Retain the observed main independently before a network
-                    // close can block or fail; init still waits for release.
-                    network_cleanup = close_network(&mut network, &mut network_diagnostics);
-                    let (_, fds) = retained.map_err(prepare_failure)?;
-                    if !fds.is_empty() {
-                        return Err(prepare_failure(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "unexpected result acknowledgement descriptors",
-                        )));
-                    }
-                    if network_cleanup == NetworkCleanup::Unconfirmed {
-                        let _ = child.0.kill();
-                    } else {
-                        ipc::send(&init_control, &Control::MainRetained, &[])
-                            .map_err(prepare_failure)?;
-                    }
-                }
-                Ok((InitReply::Finished(mut outcome), fds)) if fds.is_empty() => {
-                    outcome.reason = strongest_reason(reason, outcome.reason);
-                    break outcome;
-                }
-                _ => {
-                    break RunOutcome {
-                        main,
-                        reason: ExitReason::InfrastructureFailure,
-                        network: NetworkCleanup::NotApplicable,
-                        processes: ProcessCleanup::Unconfirmed,
-                        diagnostics: vec![DiagnosticRecord {
-                            detail: "init result connection lost".into(),
-                            os_error: None,
-                        }],
-                    }
-                }
-            }
-        }
-    };
-    let waited = child.0.wait().map_err(prepare_failure)?;
-    let mut outcome = outcome;
-    if network.is_some() {
-        if network_cleanup == NetworkCleanup::NotApplicable {
-            network_cleanup = close_network(&mut network, &mut network_diagnostics);
-        }
-        if !drain_network(&mut network, &mut network_diagnostics) {
-            outcome.processes = ProcessCleanup::Unconfirmed;
-        }
+    supervision::Supervisor {
+        child: &mut child,
+        init: &init_control,
+        network: &mut network,
+        events: &mut events,
     }
-    outcome.network = network_cleanup;
-    if !network_diagnostics.is_empty() {
-        outcome.reason = ExitReason::InfrastructureFailure;
-        outcome.diagnostics.extend(network_diagnostics);
-    }
-    if !waited.success() {
-        outcome.processes = ProcessCleanup::Unconfirmed;
-        outcome.reason = ExitReason::InfrastructureFailure;
-    }
-    events.emit(crate::RunEventKind::Status(crate::RunStatus::Finished));
-    ipc::send(
-        result,
-        &crate::running::ResultUpdate::Finished(outcome, events.next),
-        &[],
-    )
-    .map_err(prepare_failure)
+    .run(owner, control, result)
 }
 
 fn start_init(
@@ -468,38 +330,6 @@ fn open_network(
     error.diagnostics.extend(diagnostics);
     error.phase = Phase::Execution;
     Err(error)
-}
-
-/// Starts stopping the run: says so, cuts the network first, then asks init to stop, or
-/// kills the isolation when the cut cannot be confirmed.
-fn begin_stop(
-    network: &mut Option<kakoi_net::session::Session>,
-    diagnostics: &mut Vec<DiagnosticRecord>,
-    child: &mut ChildGuard,
-    init_control: &UnixStream,
-    events: &mut crate::events::Sender,
-) -> NetworkCleanup {
-    events.emit(crate::RunEventKind::Status(crate::RunStatus::Stopping));
-    let cleanup = close_network(network, diagnostics);
-    if cleanup == NetworkCleanup::Unconfirmed {
-        let _ = child.0.kill();
-    } else {
-        let _ = ipc::send(init_control, &Control::Stop, &[]);
-    }
-    cleanup
-}
-
-/// The run event for one notification of the network session.
-fn network_event(notification: kakoi_net::notification::Notification) -> crate::RunEventKind {
-    crate::RunEventKind::Network {
-        state: notification.state.map(|state| match state {
-            kakoi_net::notification::NetworkState::Running => crate::NetworkEventState::Running,
-            kakoi_net::notification::NetworkState::Isolated => crate::NetworkEventState::Isolated,
-            kakoi_net::notification::NetworkState::Unsafe => crate::NetworkEventState::Unsafe,
-        }),
-        detail: notification.detail.to_string(),
-        truncated: false,
-    }
 }
 
 fn close_network(
