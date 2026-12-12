@@ -314,6 +314,10 @@ pub struct MountFacts {
 }
 
 impl MountFacts {
+    pub(crate) fn real_path(&self, path: &Path) -> Option<&Path> {
+        self.paths.get(path)?.path()
+    }
+
     /// What exists behind `path`; a path the outer layer did not look up is missing.
     pub fn entry(&self, path: &Path) -> RealEntry {
         self.paths.get(path).cloned().unwrap_or(RealEntry::Missing)
