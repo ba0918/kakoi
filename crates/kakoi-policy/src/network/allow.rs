@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{parse_ip, DnsPattern, IpFamily, IpNetwork, Ports, Protocol};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Allow {
     pub destination: Destination,
@@ -10,7 +10,7 @@ pub struct Allow {
     pub ports: Ports,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(try_from = "DestinationInput")]
 pub enum Destination {
     Dns(DnsPattern),

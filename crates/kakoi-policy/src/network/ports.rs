@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 /// A nonempty, normalized union of transport port ranges, excluding port zero.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(try_from = "Vec<String>")]
 pub struct Ports(Vec<RangeInclusive<u16>>);
 

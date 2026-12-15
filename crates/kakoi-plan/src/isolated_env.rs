@@ -86,13 +86,17 @@ impl Environment {
     /// The environment as it may be shown: a secret's value is `None` (specification
     /// section 9).
     pub fn shown(&self) -> BTreeMap<OsString, Option<OsString>> {
-        self.values
-            .iter()
-            .map(|(name, value)| {
-                let shown = (!self.secret_names.contains(name)).then(|| value.clone());
-                (name.clone(), shown)
-            })
+        self.shown_entries()
+            .map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
             .collect()
+    }
+
+    /// The same masked view as `shown`, borrowed in name order.
+    pub fn shown_entries(&self) -> impl Iterator<Item = (&OsStr, Option<&OsStr>)> {
+        self.values.iter().map(|(name, value)| {
+            let shown = (!self.secret_names.contains(name)).then_some(value.as_os_str());
+            (name.as_os_str(), shown)
+        })
     }
 }
 
@@ -128,16 +132,16 @@ pub fn environment_changes(
         inherited,
         ..EnvironmentChanges::default()
     };
-    for (name, value) in environment.shown() {
+    for (name, value) in environment.shown_entries() {
         let Some(value) = value else {
-            changes.secrets.push(name);
+            changes.secrets.push(name.to_owned());
             continue;
         };
-        match host.get(&name) {
-            Some(before) if *before == value => changes.kept += 1,
+        match host.get(name) {
+            Some(before) if before == value => changes.kept += 1,
             before => changes
                 .set
-                .push((name.clone(), shown_change(&name, before, &value))),
+                .push((name.to_owned(), shown_change(name, before, value))),
         }
     }
     if inherited {

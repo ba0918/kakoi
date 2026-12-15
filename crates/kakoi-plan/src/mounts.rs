@@ -2,7 +2,7 @@
 //! (specification section 5.2) and their resolution to real paths against the facts the
 //! outer layer collected (sections 5.4 and 6). Pure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -203,13 +203,14 @@ impl Candidates {
             ..self
         }
     }
-}
-
-impl Candidates {
     /// These candidates and `paths`, looked up and walked.
     pub fn with_walked(mut self, paths: &[PathBuf]) -> Self {
         self.paths.extend(paths.iter().cloned());
         self.traversals.extend(paths.iter().cloned());
+        self.normalized()
+    }
+
+    fn normalized(mut self) -> Self {
         self.paths.sort();
         self.paths.dedup();
         self.traversals.sort();
@@ -264,15 +265,12 @@ pub fn candidates(
     if let Some(config_dir) = &variables.config_dir {
         paths.push(config_dir.join("secrets"));
     }
-    paths.sort();
-    paths.dedup();
-    traversals.sort();
-    traversals.dedup();
     Candidates {
         paths,
         traversals,
         ..Candidates::default()
     }
+    .normalized()
     .for_generators(expanded)
 }
 
@@ -316,6 +314,10 @@ pub struct MountFacts {
 }
 
 impl MountFacts {
+    pub(crate) fn real_path(&self, path: &Path) -> Option<&Path> {
+        self.paths.get(path)?.path()
+    }
+
     /// What exists behind `path`; a path the outer layer did not look up is missing.
     pub fn entry(&self, path: &Path) -> RealEntry {
         self.paths.get(path).cloned().unwrap_or(RealEntry::Missing)
@@ -470,6 +472,9 @@ pub fn resolve_written(
 ) -> Result<ResolvedMounts, Diagnostic> {
     let mut resolved = ResolvedMounts::default();
     let mut merged: Vec<Candidate> = Vec::new();
+    // The first occurrence determines the position of a skipped item, even
+    // when a later layer replaces it.
+    let mut positions = HashMap::<&Path, usize>::new();
     // Conflicts are gathered rather than returned at once: the one reported is the first
     // in the order of section 6.4 (specification section 13), not the first written.
     let mut conflicts: Vec<(PathBuf, Diagnostic)> = Vec::new();
@@ -486,18 +491,15 @@ pub fn resolve_written(
             }
             Expansion::Path(path) => path,
         };
-        let entry = facts.entry(path);
+        let entry = facts.paths.get(path).unwrap_or(&RealEntry::Missing);
+        let key = entry.path().unwrap_or(path);
         let candidate = Candidate {
             directive: item.directive,
             written: item.written.to_string(),
             origin: item.origin.clone(),
-            key: entry.path().unwrap_or(path).to_path_buf(),
-            entry,
+            entry: entry.clone(),
         };
-        match merged
-            .iter_mut()
-            .find(|existing| existing.key == candidate.key)
-        {
+        match positions.get(key).map(|&index| &mut merged[index]) {
             Some(existing) if existing.origin != candidate.origin => {
                 // Lower layers come first, so a later item is the upper layer replacing.
                 *existing = candidate;
@@ -507,16 +509,19 @@ pub fn resolve_written(
                     "`{}` and `{}` name the same path {} with different directives",
                     existing.written,
                     candidate.written,
-                    candidate.key.display()
+                    key.display()
                 );
                 let diagnostic = match item.origin {
                     LayerOrigin::CommandLine => Diagnostic::usage(description),
                     _ => Diagnostic::policy(description),
                 };
-                conflicts.push((candidate.key, diagnostic));
+                conflicts.push((key.to_path_buf(), diagnostic));
             }
             Some(_) => {}
-            None => merged.push(candidate),
+            None => {
+                positions.insert(key, merged.len());
+                merged.push(candidate);
+            }
         }
     }
     if let Some((_, diagnostic)) = conflicts
@@ -547,44 +552,8 @@ pub fn resolve_written(
     Ok(resolved)
 }
 
-/// Applies the generated `hide` items of specification section 6.3 to the written items,
-/// in the order the section gives: the scan, `hide-mounts`, the secret files, the
-/// configuration directory's `secrets/`. A generated item replaces the written item at the
-/// same real path (they are all `hide`, so two of them on one path collapse), the order
-/// of section 6.4 is restored, and the kinds of section 6.1 are checked. `swappable_ro`
-/// names, by real path, the written `ro` items whose resolution referenced something
-/// inside a writable item, which the placement rules decided; the scan needs it for a link
-/// pointing into an `ro` item.
-pub fn generate(
-    written: ResolvedMounts,
-    expanded: &ExpandedPolicy,
-    layers: &[Layer],
-    variables: &Variables,
-    facts: &MountFacts,
-    swappable_ro: &[PathBuf],
-) -> Result<ResolvedMounts, Diagnostic> {
-    let mut resolved = written;
-    let scanned = scan_items(&resolved.items, layers, facts, swappable_ro)?;
-    resolved.left_visible = scanned.left_visible;
-    let generated = scanned
-        .hidden
-        .into_iter()
-        .chain(hide_mounts_items(expanded, variables, facts)?)
-        .chain(secret_items(expanded, variables, facts));
-    for item in generated {
-        match resolved
-            .items
-            .iter_mut()
-            .find(|existing| existing.real == item.real)
-        {
-            Some(existing) => *existing = item,
-            None => resolved.items.push(item),
-        }
-    }
-    resolved.items.sort_by(|a, b| byte_order(&a.real, &b.real));
-    check_kinds(&resolved.items)?;
-    Ok(resolved)
-}
+mod generated;
+pub use generated::generate;
 
 /// The real paths of the policy files that were read, for the scan to leave alone. A
 /// file that no longer has a real path cannot be hit by the scan anyway.
@@ -601,182 +570,11 @@ pub fn policy_sources(layers: &[Layer], facts: &MountFacts) -> Vec<PolicySource>
         .collect()
 }
 
-/// What the scan of specification section 6.3 makes of its hits.
-struct Scanned {
-    hidden: Vec<ResolvedItem>,
-    left_visible: Vec<LeftVisible>,
-}
-
-/// The `hide` items of the scan (specification section 6.3): each hit that is not a
-/// directory nor a link to one, nor a policy file that was read. A hit that is a link
-/// pointing at or into a written `ro` item is not hidden: hiding it would empty the user's
-/// own read-only file. When any `ro` item around the target could be swapped from inside
-/// the isolation (`swappable_ro`), the scan could be made to empty something else next
-/// time, so the run stops, naming the first such link in byte order whatever order the
-/// walk found them in, and the first such `ro` item; otherwise the link is left visible
-/// with the reason.
-fn scan_items(
-    written: &[ResolvedItem],
-    layers: &[Layer],
-    facts: &MountFacts,
-    swappable_ro: &[PathBuf],
-) -> Result<Scanned, Diagnostic> {
-    let sources = policy_sources(layers, facts);
-    let policy_files: Vec<&Path> = sources.iter().filter_map(PolicySource::path).collect();
-    let mut hits: Vec<&ScanHit> = facts.scan_hits.iter().collect();
-    hits.sort_by(|a, b| byte_order(&a.found_at, &b.found_at));
-    let mut scanned = Scanned {
-        hidden: Vec::new(),
-        left_visible: Vec::new(),
-    };
-    for hit in hits {
-        // A directory, or a link whose target is a directory, is not hidden; a link to
-        // nothing names nothing to hide.
-        let RealEntry::NotDirectory(real) = &hit.target else {
-            continue;
-        };
-        if policy_files.contains(&real.as_path()) {
-            continue;
-        }
-        let containing_ro: Vec<&ResolvedItem> = written
-            .iter()
-            .filter(|item| item.directive == Directive::Ro)
-            .filter(|item| hit.is_link && real.starts_with(&item.real))
-            .collect();
-        // Any swappable `ro` around the target stops the run, even inside one that cannot be
-        // swapped: the swappable one is what the next start could be made to re-point.
-        if let Some(ro) = containing_ro
-            .iter()
-            .find(|ro| swappable_ro.contains(&ro.real))
-        {
-            return Err(Diagnostic::path(format!(
-                "the scan found the symbolic link {} pointing at {}, inside the `ro` item \
-                 `{}` at {}, whose resolution passes through a writable item, so the link \
-                 and the item could be re-pointed from inside the isolation and the next \
-                 start made to empty another file",
-                hit.found_at.display(),
-                real.display(),
-                ro.written,
-                ro.real.display()
-            )));
-        }
-        match containing_ro.first() {
-            Some(ro) => scanned.left_visible.push(LeftVisible {
-                link: hit.found_at.clone(),
-                reason: format!(
-                    "points at {}, inside the `ro` item `{}` at {}, which cannot be swapped \
-                     from inside the isolation; hiding it would empty the read-only file",
-                    real.display(),
-                    ro.written,
-                    ro.real.display()
-                ),
-            }),
-            None => scanned.hidden.extend(generated_hide(
-                &hit.found_at,
-                ItemOrigin::Scan,
-                hit.target.clone(),
-            )),
-        }
-    }
-    Ok(scanned)
-}
-
-/// The `hide` items of `hide-mounts` (specification section 6.3): each mount under an
-/// `under` whose file system type is listed, except the places the user chose to work in.
-/// With a `hide-mounts` written and no mount list to read, a mount to hide might be there
-/// unseen (a `/proc` restricted by another sandbox), so the run does not start.
-fn hide_mounts_items(
-    expanded: &ExpandedPolicy,
-    variables: &Variables,
-    facts: &MountFacts,
-) -> Result<Vec<ResolvedItem>, Diagnostic> {
-    if facts.mount_list_unreadable && !expanded.hide_mounts.is_empty() {
-        return Err(Diagnostic::path(
-            "`mounts.hide-mounts` is written but the mount list could not be read, so a \
-             mount to hide might be missed",
-        ));
-    }
-    // The places the user chose to work in are never hidden by their mount type.
-    let work_places = [
-        Some(variables.workspace.as_path()),
-        Some(variables.worktree.as_path()),
-        variables.git_common_dir.as_deref(),
-    ];
-    let mut generated = Vec::new();
-    for hide_mounts in &expanded.hide_mounts {
-        let Some(under) = hide_mounts.under.path() else {
-            continue;
-        };
-        let Some(under) = facts.entry(under).path().map(Path::to_path_buf) else {
-            continue;
-        };
-        for mount in &facts.mounts {
-            if !mount.target.starts_with(&under)
-                || !hide_mounts.fstype.contains(&mount.fstype)
-                || work_places.contains(&Some(mount.target.as_path()))
-            {
-                continue;
-            }
-            generated.extend(generated_hide(
-                &mount.target,
-                ItemOrigin::HideMounts,
-                facts.entry(&mount.target),
-            ));
-        }
-    }
-    Ok(generated)
-}
-
-/// The `hide` items of the secrets (specification sections 6.3 and 9): each secret file
-/// that exists, then the configuration directory's `secrets/`, hidden so that a secret
-/// file the policy does not name cannot be read from inside.
-fn secret_items(
-    expanded: &ExpandedPolicy,
-    variables: &Variables,
-    facts: &MountFacts,
-) -> Vec<ResolvedItem> {
-    let mut generated = Vec::new();
-    // A secret file that does not exist is the warning of section 9, not a hide.
-    for (name, path) in &expanded.secrets {
-        if let Some(path) = path.path() {
-            generated.extend(generated_hide(
-                path,
-                ItemOrigin::SecretFile(name.clone()),
-                facts.entry(path),
-            ));
-        }
-    }
-    if let Some(config_dir) = &variables.config_dir {
-        let config_secrets = config_dir.join("secrets");
-        generated.extend(generated_hide(
-            &config_secrets,
-            ItemOrigin::ConfigSecrets,
-            facts.entry(&config_secrets),
-        ));
-    }
-    generated
-}
-
-/// A written item with its identity: the real path when something exists, else the
-/// expanded path as written (specification section 5.4).
 struct Candidate {
     directive: Directive,
     written: String,
     origin: LayerOrigin,
-    key: PathBuf,
     entry: RealEntry,
-}
-
-/// A generated `hide` on what exists at `written`; nothing when nothing exists.
-fn generated_hide(written: &Path, origin: ItemOrigin, entry: RealEntry) -> Option<ResolvedItem> {
-    let (real, kind) = real_and_kind(entry)?;
-    Some(ResolvedItem {
-        directive: Directive::Hide,
-        real,
-        kind,
-        origin,
-        written: written.display().to_string(),
-    })
 }
 
 /// The last of `items` (they are in the order they are applied) whose real path is `path`

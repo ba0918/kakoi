@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "common/consumer.rs"]
+mod consumer;
+
 use kakoi_policy::{
     EnvMode, EnvironmentPolicy, ListMode, MountPolicy, NetworkMode, NetworkPolicy, Policy,
     PolicyInput, Scan,
@@ -85,27 +88,7 @@ fn ex_library_106_preserves_toml_mode_defaults() {
 }
 
 fn compile_fixture(name: &str, source: &str) -> std::process::Output {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = root.join("target/library-policy-compile").join(name);
-    std::fs::create_dir_all(dir.join("src")).unwrap();
-    let dependency = root.join("crates/kakoi-policy");
-    std::fs::write(
-        dir.join("Cargo.toml"),
-        format!(
-            "[workspace]\n[package]\nname='consumer-{name}'\nversion='0.0.0'\nedition='2021'\n[dependencies]\nkakoi-policy={{path={:?}}}\n",
-            dependency
-        ),
-    ).unwrap();
-    std::fs::write(dir.join("src/main.rs"), source).unwrap();
-    Command::new(env!("CARGO"))
-        .args(["check", "--offline", "--manifest-path"])
-        .arg(dir.join("Cargo.toml"))
-        .env(
-            "CARGO_TARGET_DIR",
-            root.join("target/library-policy-consumer"),
-        )
-        .output()
-        .unwrap()
+    consumer::check("kakoi-policy", name, source)
 }
 
 // @kotowari[REQ-library-103, EX-library-105]

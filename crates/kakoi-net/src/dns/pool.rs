@@ -4,7 +4,7 @@ use std::{collections::HashMap, hash::Hash};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ResolutionKey {
-    generation: u64,
+    pub(super) generation: u64,
     wire: Vec<u8>,
 }
 
@@ -120,6 +120,16 @@ impl<K: Eq + Hash, W> ResolutionPool<K, W> {
         };
         let pending = self.pending.remove(&old).expect("the key was just found");
         self.pending.insert(key, pending);
+    }
+
+    /// A stale completion cannot remove a newer resolution for the same key.
+    pub(super) fn complete_key(&mut self, key: &K, id: ResolutionId) -> Vec<W> {
+        if self.pending.get(key).is_none_or(|pending| pending.id != id) {
+            return Vec::new();
+        }
+        self.pending
+            .remove(key)
+            .map_or_else(Vec::new, |pending| pending.waiters)
     }
 
     /// A stale completion cannot remove a newer resolution for the same key.
