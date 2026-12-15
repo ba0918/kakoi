@@ -18,7 +18,7 @@ use kakoi_runtime::cli::diagnostic::{Diagnostic, Kind};
 use kakoi_runtime::cli::executables::first_executable;
 use kakoi_runtime::cli::guard_placement::GuardPlan;
 use kakoi_runtime::cli::isolated_env::SecretFile;
-use kakoi_runtime::cli::layers::{Directive, LayerOrigin};
+use kakoi_runtime::cli::layers::{Directive, Layer, LayerOrigin};
 use kakoi_runtime::cli::mounts::{
     candidates, expand_policy, EntryKind, ItemOrigin, ResolvedItem, SkippedRole,
 };
@@ -280,20 +280,28 @@ fn isolation(
 /// `isolation` with the variables given.
 fn isolation_with(
     profile: &str,
-    variables: &kakoi_runtime::cli::variables::Variables,
+    variables: &Variables,
     facts: Facts,
     secrets: &[(&str, SecretFile)],
 ) -> Result<Isolation, Diagnostic> {
     let layers = layers(profile, Some(""), &[], &[]);
-    let policy = merged(&layers);
-    let variables = variables.clone();
+    isolation_from_layers(&layers, variables, facts, secrets)
+}
+
+fn isolation_from_layers(
+    layers: &[Layer],
+    variables: &Variables,
+    facts: Facts,
+    secrets: &[(&str, SecretFile)],
+) -> Result<Isolation, Diagnostic> {
+    let policy = merged(layers);
     let home = home();
-    let expanded = expand_policy(&policy, &variables, &home);
+    let expanded = expand_policy(&policy, variables, &home);
     let inputs = Inputs {
-        layers: &layers,
+        layers,
         policy: &policy,
         expanded: &expanded,
-        variables: &variables,
+        variables,
         home: &home,
         config_dir: Path::new(CONFIG_DIR),
         workspace: None,
@@ -1198,34 +1206,16 @@ fn a_missing_configuration_directory_leaves_config_dir_valueless() {
         policy_file_layer("[mounts]\nrw = [\"${worktree}\"]\nro = [\"${config_dir}/x\"]\n"),
         command_line_layer(&[], &[]),
     ];
-    let policy = merged(&layers);
-    let home = home();
-    let expanded = expand_policy(&policy, &variables, &home);
-    let inputs = Inputs {
-        layers: &layers,
-        policy: &policy,
-        expanded: &expanded,
-        variables: &variables,
-        home: &home,
-        config_dir: Path::new(CONFIG_DIR),
-        workspace: None,
-        current_dir: Path::new(WORKTREE),
-        host: &BTreeMap::new(),
-        nested: false,
-        applied: true,
-        outer_guard: false,
-        shared_files: None,
-    };
-    let facts = IsolationFacts {
-        mounts: Facts::new()
+    let isolation = isolation_from_layers(
+        &layers,
+        &variables,
+        Facts::new()
             .dir_with_ancestors(WORKTREE)
             .dir_with_ancestors("/home/u/.config")
-            .file_with_ancestors(POLICY_FILE)
-            .mount_facts(),
-        secrets: BTreeMap::new(),
-    };
-
-    let isolation = resolve_isolation(&inputs, &facts).unwrap();
+            .file_with_ancestors(POLICY_FILE),
+        &[],
+    )
+    .unwrap();
 
     assert_eq!(isolation.mounts.skipped.len(), 1, "{:?}", isolation.mounts);
     assert_eq!(isolation.mounts.skipped[0].directive, Directive::Ro);

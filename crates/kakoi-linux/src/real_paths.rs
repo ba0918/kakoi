@@ -46,14 +46,16 @@ pub struct Traversal {
 /// existing part of a missing secret file's path is checked too (specification
 /// section 5.6). A relative path is not walked.
 pub fn traverse(path: &Path) -> Traversal {
-    walk(path).0
+    let mut traversal = Traversal::default();
+    walk(path, Some(&mut traversal));
+    traversal
 }
 
 /// The real path behind the absolute `path`, found by the same walk as [`traverse`] and so
 /// with the same limit of `LINK_LIMIT` links, whatever the C library's `realpath` allows;
 /// `None` when the walk stops before the last name.
 fn resolve(path: &Path) -> Option<PathBuf> {
-    walk(path).1
+    walk(path, None)
 }
 
 /// The real path behind `path`, taken against the current directory when relative: what
@@ -69,24 +71,23 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn walk(path: &Path) -> (Traversal, Option<PathBuf>) {
-    let mut traversal = Traversal::default();
+fn walk(path: &Path, mut traversal: Option<&mut Traversal>) -> Option<PathBuf> {
     if !path.is_absolute() {
-        return (traversal, None);
+        return None;
     }
     let mut resolved = PathBuf::from("/");
     let mut remaining = names_of(path);
     let mut followed = 0;
-    let mut complete = true;
     while let Some(name) = remaining.pop_front() {
         // `name` (`..` included) is looked up in `resolved`, so `resolved` is consulted.
-        if !traversal.directories.contains(&resolved) {
-            traversal.directories.push(resolved.clone());
+        if let Some(trace) = &mut traversal {
+            if !trace.directories.contains(&resolved) {
+                trace.directories.push(resolved.clone());
+            }
         }
         // A name after one that is not a directory, `..` included, names nothing.
         if !fs::metadata(&resolved).is_ok_and(|metadata| metadata.is_dir()) {
-            complete = false;
-            break;
+            return None;
         }
         if name == "." {
             continue;
@@ -96,26 +97,19 @@ fn walk(path: &Path) -> (Traversal, Option<PathBuf>) {
             continue;
         }
         let candidate = resolved.join(&name);
-        let Ok(metadata) = fs::symlink_metadata(&candidate) else {
-            complete = false;
-            break;
-        };
+        let metadata = fs::symlink_metadata(&candidate).ok()?;
         if !metadata.file_type().is_symlink() {
             resolved = candidate;
             continue;
         }
         followed += 1;
         if followed > LINK_LIMIT {
-            complete = false;
-            break;
+            return None;
         }
-        let target = fs::read_link(&candidate);
-        traversal.links.push(candidate.clone());
-        let Ok(target) = target else {
-            complete = false;
-            break;
-        };
-        traversal.targets.push((candidate, target.clone()));
+        if let Some(trace) = &mut traversal {
+            trace.links.push(candidate.clone());
+        }
+        let target = fs::read_link(&candidate).ok()?;
         if target.is_absolute() {
             resolved = PathBuf::from("/");
         }
@@ -125,12 +119,12 @@ fn walk(path: &Path) -> (Traversal, Option<PathBuf>) {
         for name in names_of(&target).into_iter().rev() {
             remaining.push_front(name);
         }
+        if let Some(trace) = &mut traversal {
+            trace.targets.push((candidate, target));
+        }
     }
-    let real = (complete
-        && (!requires_directory(path)
-            || fs::metadata(&resolved).is_ok_and(|entry| entry.is_dir())))
-    .then_some(resolved);
-    (traversal, real)
+    (!requires_directory(path) || fs::metadata(&resolved).is_ok_and(|entry| entry.is_dir()))
+        .then_some(resolved)
 }
 
 fn requires_directory(path: &Path) -> bool {

@@ -15,7 +15,7 @@ pub fn reserved_host(name: &str) -> Option<super::IpFamily> {
 }
 
 /// An absolute DNS name or its descendants, normalized once using UTS #46.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct DnsPattern {
     ascii: String,

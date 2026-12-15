@@ -2,10 +2,16 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
 ### Changed
 
-- `kakoi_runtime::planning` is no longer part of the embedding API. Its functions take and
-  return types the API does not export, so no embedding package could use them.
+- **Breaking (experimental Rust API):** `kakoi_runtime::planning` is now private.
+  Code that imports it no longer compiles. To prepare an isolation, use
+  `kakoi_runtime::prepare` with a `RunRequest`. The CLI is unaffected.
+- Kakoi scans fewer rules and paths when merging policies and resolving mounts, and
+  releases startup data earlier during long-running isolations. In `filtered` mode,
+  DNS processing reuses receive buffers and avoids repeated scans of authorization rules.
 
 ## [0.7.0] - 2026-10-03
 
@@ -319,7 +325,8 @@ layered policy, and returns the command's exit code unchanged.
   of a profile and a shim with its tool section filled in, shows a diff, and waits for approval
   before writing.
 
-[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/ba0918/kakoi/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ba0918/kakoi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ba0918/kakoi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ba0918/kakoi/compare/v0.4.0...v0.5.0

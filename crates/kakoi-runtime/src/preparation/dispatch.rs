@@ -156,20 +156,54 @@ fn prepare_worker(
     }
     let _signals = kakoi_linux::supervisor_signals::install(input.terminal_blocked)
         .map_err(|cause| io_error(Phase::Worker, cause))?;
-    let expected = input
-        .stdio
+    validate_stdio(&input.stdio, descriptors.len())?;
+    let PreparedLaunch {
+        plan,
+        cwd,
+        host,
+        mounts,
+        sources,
+        stdio,
+    } = prepare_launch(input)?;
+    ipc::send_watched(
+        control,
+        &Response::Prepared(Box::new(DescriptionInput::from_plan(&plan, &cwd))),
+        &[],
+        &[owner.as_raw_fd()],
+    )
+    .map_err(|cause| io_error(Phase::Worker, cause))?;
+    if !wait_for_start(owner, control)? {
+        return Ok(());
+    }
+    crate::execution::run_worker(
+        plan,
+        mounts,
+        sources,
+        stdio,
+        descriptors,
+        &host,
+        crate::execution::Channels {
+            control,
+            owner,
+            result: result_channel,
+            events: event_channel,
+        },
+    )
+}
+
+fn validate_stdio(stdio: &[IoInput; 3], descriptor_count: usize) -> Result<(), PrepareError> {
+    let expected = stdio
         .iter()
         .filter(|entry| matches!(entry, IoInput::Descriptor(_)))
         .count();
-    if descriptors.len() != expected {
+    if descriptor_count != expected {
         return Err(error(
             Phase::Worker,
             ErrorKind::Protocol,
             "stdio descriptor count mismatch",
         ));
     }
-    for (index, entry) in input
-        .stdio
+    for (index, entry) in stdio
         .iter()
         .filter_map(|entry| {
             if let IoInput::Descriptor(index) = entry {
@@ -188,6 +222,19 @@ fn prepare_worker(
             ));
         }
     }
+    Ok(())
+}
+
+struct PreparedLaunch {
+    plan: crate::plan::Plan,
+    cwd: PathBuf,
+    host: BTreeMap<OsString, OsString>,
+    mounts: Vec<kakoi_linux::retained_mounts::RetainedMount>,
+    sources: Vec<crate::execution::SourceCheck>,
+    stdio: [IoInput; 3],
+}
+
+fn prepare_launch(input: RequestInput) -> Result<PreparedLaunch, PrepareError> {
     let env: BTreeMap<_, _> = input
         .env
         .into_iter()
@@ -216,6 +263,7 @@ fn prepare_worker(
     command.extend(input.arguments.into_iter().map(OsString::from_vec));
     let nested = std::path::Path::new(crate::plan::NESTING_MARK).exists();
     let outer_guard = std::path::Path::new(crate::guard_placement::GUARD_ROOT).exists();
+    let (current_dir, host) = context.into_parts();
     let request = crate::planning::Request {
         layers: crate::layers::LayerSelection {
             profile: String::new(),
@@ -225,8 +273,8 @@ fn prepare_worker(
         },
         workspace: input.workspace.map(path),
         command,
-        current_dir: context.cwd().into(),
-        host: context.environment().clone(),
+        current_dir,
+        host,
         executable: Some(PathBuf::from("/proc/self/exe")),
         nested,
         applied: true,
@@ -238,7 +286,7 @@ fn prepare_worker(
         },
         landlock_abi: kakoi_linux::landlock::abi_version(),
     };
-    let mut plan =
+    let plan =
         crate::planning::plan_with_policy(&request, policy.source_layers(), policy.as_merged())
             .map_err(|cause| {
                 let io_cause = cause.io_cause();
@@ -253,6 +301,15 @@ fn prepare_worker(
                 failure.diagnostics[0].os_error = io_cause.and_then(|cause| cause.os_error);
                 failure
             })?;
+    retain_plan(plan, request.current_dir, request.host, input.stdio)
+}
+
+fn retain_plan(
+    mut plan: crate::plan::Plan,
+    cwd: PathBuf,
+    host: BTreeMap<OsString, OsString>,
+    stdio: [IoInput; 3],
+) -> Result<PreparedLaunch, PrepareError> {
     let guard_image = if plan.guards.table.entries.is_empty() {
         None
     } else {
@@ -272,15 +329,19 @@ fn prepare_worker(
     })?;
     let mounts = kakoi_linux::retained_mounts::retain(&plan.arguments[..separator])
         .map_err(|cause| io_error(Phase::Retention, cause))?;
-    let sources = crate::execution::source_checks(&plan, &mounts, context.cwd())
+    let sources = crate::execution::source_checks(&plan, &mounts, &cwd)
         .map_err(|cause| io_error(Phase::Retention, cause))?;
-    ipc::send_watched(
-        control,
-        &Response::Prepared(Box::new(DescriptionInput::from_plan(&plan, context.cwd()))),
-        &[],
-        &[owner.as_raw_fd()],
-    )
-    .map_err(|cause| io_error(Phase::Worker, cause))?;
+    Ok(PreparedLaunch {
+        plan,
+        cwd,
+        host,
+        mounts,
+        sources,
+        stdio,
+    })
+}
+
+fn wait_for_start(owner: &UnixStream, control: &UnixStream) -> Result<bool, PrepareError> {
     // The command and network are not started at preparation. Resources stay here
     // until the sole owner's endpoint closes; observer/reaper state cannot keep it alive.
     let mut poll = [
@@ -311,7 +372,7 @@ fn prepare_worker(
             return Err(io_error(Phase::Worker, cause));
         }
         if poll[0].revents != 0 {
-            return Ok(());
+            return Ok(false);
         }
         if poll[2].revents != 0 {
             return Err(io_error(
@@ -334,20 +395,7 @@ fn prepare_worker(
                 ));
             }
             if matches!(command, crate::running::Control::Start) {
-                return crate::execution::run_worker(
-                    plan,
-                    mounts,
-                    sources,
-                    input.stdio,
-                    descriptors,
-                    context.environment(),
-                    crate::execution::Channels {
-                        control,
-                        owner,
-                        result: result_channel,
-                        events: event_channel,
-                    },
-                );
+                return Ok(true);
             }
         }
     }

@@ -12,7 +12,7 @@ use kakoi_runtime::cli::{
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::Stdio,
     sync::mpsc,
@@ -85,6 +85,22 @@ fn read_until_all_exit(mut stdout: std::process::ChildStdout) -> mpsc::Receiver<
         let _ = stdout.read_to_string(&mut text);
         let _ = sender.send((text, Instant::now()));
     });
+    receiver
+}
+
+fn wait_for_running(application: &mut Application) -> mpsc::Receiver<(String, Instant)> {
+    let mut stdout = BufReader::new(application.take_stdout().unwrap());
+    let (ready, started) = mpsc::channel();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_line(&mut text).unwrap();
+        assert_eq!(text, "running\n");
+        ready.send(()).unwrap();
+        stdout.read_to_string(&mut text).unwrap();
+        let _ = sender.send((text, Instant::now()));
+    });
+    started.recv_timeout(HANG).unwrap();
     receiver
 }
 
@@ -182,17 +198,14 @@ fn grace_ends_as_soon_as_every_remaining_process_exits() {
 fn termination_request_reaches_running_processes_and_forces_them_after_grace() {
     let script = r#"
 import signal, subprocess, sys, time
-subprocess.Popen([sys.executable, '-c', 'import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *_: (print("cleanup", flush=True), sys.exit(0)))\nwhile True:\n    time.sleep(60)'], start_new_session=True)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-time.sleep(0.3)
-print('running', flush=True)
+subprocess.Popen([sys.executable, '-c', 'import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *_: (print("cleanup", flush=True), sys.exit(0)))\nprint("running", flush=True)\nwhile True:\n    time.sleep(60)'], start_new_session=True)
 while True:
     time.sleep(60)
 "#;
     let (_home, _workspace, plan) = filtered_plan(script);
     let (mut application, _namespace) = spawn(&plan, Duration::from_secs(1));
-    let output = read_until_all_exit(application.take_stdout().unwrap());
-    std::thread::sleep(Duration::from_millis(700));
+    let output = wait_for_running(&mut application);
     assert!(application.poll().unwrap().is_none());
     let started = Instant::now();
     application.terminate().unwrap();
@@ -214,14 +227,12 @@ fn safety_kill_ends_every_process_without_the_grace() {
     let script = r#"
 import signal, subprocess, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'], start_new_session=True)
-print('running', flush=True)
+subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print("running", flush=True); time.sleep(60)'], start_new_session=True)
 time.sleep(60)
 "#;
     let (_home, _workspace, plan) = filtered_plan(script);
     let (mut application, _namespace) = spawn(&plan, Duration::from_secs(300));
-    let output = read_until_all_exit(application.take_stdout().unwrap());
-    std::thread::sleep(Duration::from_millis(700));
+    let output = wait_for_running(&mut application);
     let started = Instant::now();
     application.kill();
     finish(&mut application, HANG);

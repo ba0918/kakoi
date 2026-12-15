@@ -851,6 +851,17 @@ fn a_referenced_item_merging_with_an_ro_of_its_own_layer_is_accepted() {
     assert!(result.is_ok(), "{result:?}");
 }
 
+fn host_with_link_into_hidden_subdirectory() -> Facts {
+    host()
+        .dir("/home/u/a")
+        .dir("/home/u/b")
+        .dir("/home/u/b/creds")
+        .dir("/home/u/b/creds/sub")
+        .link_to_dir("/home/u/a/link", "/home/u/b/creds/sub")
+        .links_traversed("/home/u/a/link", &["/home/u/a/link"])
+        .directories_visited("/home/u/b/creds", &["/", "/home", "/home/u", "/home/u/b"])
+}
+
 // @kotowari[REQ-161]
 #[test]
 fn a_referenced_lower_layer_rw_landing_inside_an_upper_layer_hide_is_rejected() {
@@ -865,14 +876,7 @@ fn a_referenced_lower_layer_rw_landing_inside_an_upper_layer_hide_is_rejected() 
             &["/home/u/b/creds"],
         ),
         &variables(),
-        host()
-            .dir("/home/u/a")
-            .dir("/home/u/b")
-            .dir("/home/u/b/creds")
-            .dir("/home/u/b/creds/sub")
-            .link_to_dir("/home/u/a/link", "/home/u/b/creds/sub")
-            .links_traversed("/home/u/a/link", &["/home/u/a/link"])
-            .directories_visited("/home/u/b/creds", &["/", "/home", "/home/u", "/home/u/b"]),
+        host_with_link_into_hidden_subdirectory(),
         WORKTREE,
     )
     .unwrap_err();
@@ -893,14 +897,7 @@ fn a_referenced_rw_landing_inside_a_hide_of_its_own_layer_is_rejected() {
             &[],
         ),
         &variables(),
-        host()
-            .dir("/home/u/a")
-            .dir("/home/u/b")
-            .dir("/home/u/b/creds")
-            .dir("/home/u/b/creds/sub")
-            .link_to_dir("/home/u/a/link", "/home/u/b/creds/sub")
-            .links_traversed("/home/u/a/link", &["/home/u/a/link"])
-            .directories_visited("/home/u/b/creds", &["/", "/home", "/home/u", "/home/u/b"]),
+        host_with_link_into_hidden_subdirectory(),
         WORKTREE,
     )
     .unwrap_err();
