@@ -11,7 +11,7 @@ pub fn parse_ip(input: &str) -> Result<IpAddr, String> {
 }
 
 /// A canonical network prefix, with mapped IPv6 ranges represented as IPv4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct IpNetwork {
     pub(super) address: IpAddr,
     pub(super) prefix: u8,

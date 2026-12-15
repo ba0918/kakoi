@@ -74,22 +74,22 @@ struct MergedPolicy<'a> {
     mounts_system: bool,
     commands_mode: &'static str,
     mounts: Vec<PolicyMount>,
-    scan: Vec<Scan>,
-    hide_mounts: Vec<HideMounts>,
+    scan: Vec<Scan<'a>>,
+    hide_mounts: Vec<HideMounts<'a>>,
     network_mode: &'static str,
     allow_nested_filtered: bool,
-    network_allow: Vec<kakoi_runtime::cli::network::Allow>,
-    network_publish: Vec<kakoi_runtime::cli::network::FixedPublication>,
-    network_limits: kakoi_runtime::cli::network::NetworkLimits,
-    dns_upstream: Vec<kakoi_runtime::cli::network::DnsUpstream>,
+    network_allow: &'a [kakoi_runtime::cli::network::Allow],
+    network_publish: &'a [kakoi_runtime::cli::network::FixedPublication],
+    network_limits: &'a kakoi_runtime::cli::network::NetworkLimits,
+    dns_upstream: &'a [kakoi_runtime::cli::network::DnsUpstream],
     shutdown_grace_seconds: u32,
     env_mode: &'static str,
-    env_pass: Vec<String>,
-    env_set: BTreeMap<String, String>,
-    env_unset: Vec<String>,
+    env_pass: &'a [String],
+    env_set: &'a BTreeMap<String, String>,
+    env_unset: &'a [String],
     path_prepend: Vec<String>,
-    secrets: BTreeMap<String, String>,
-    instead_of: BTreeMap<String, String>,
+    secrets: BTreeMap<&'a str, String>,
+    instead_of: &'a BTreeMap<String, String>,
     guards: Vec<PolicyGuard<'a>>,
 }
 
@@ -129,17 +129,17 @@ struct PolicyMount {
 }
 
 #[derive(Serialize)]
-struct Scan {
+struct Scan<'a> {
     root: String,
-    names: Vec<String>,
-    exclude: Vec<String>,
-    prune: Vec<String>,
+    names: &'a [String],
+    exclude: &'a [String],
+    prune: &'a [String],
 }
 
 #[derive(Serialize)]
-struct HideMounts {
+struct HideMounts<'a> {
     under: String,
-    fstype: Vec<String>,
+    fstype: &'a [String],
 }
 
 /// Where a policy entry or a mount item came from: one of the three written layers, or
@@ -367,9 +367,8 @@ impl<'a> From<&'a Plan> for PlanDocument<'a> {
                 .collect(),
             environment: plan
                 .environment
-                .shown()
-                .iter()
-                .map(|(name, value)| (text(name), value.as_deref().map(text)))
+                .shown_entries()
+                .map(|(name, value)| (text(name), value.map(text)))
                 .collect(),
             environment_changes: EnvironmentChanges {
                 mode: if changes.inherited {
@@ -430,9 +429,9 @@ fn merged_policy(policy: &Policy) -> MergedPolicy<'_> {
             .iter()
             .map(|scan| Scan {
                 root: scan.root.to_string(),
-                names: scan.names.clone(),
-                exclude: scan.exclude.clone(),
-                prune: scan.prune.clone(),
+                names: &scan.names,
+                exclude: &scan.exclude,
+                prune: &scan.prune,
             })
             .collect(),
         hide_mounts: policy
@@ -440,20 +439,20 @@ fn merged_policy(policy: &Policy) -> MergedPolicy<'_> {
             .iter()
             .map(|hide_mounts| HideMounts {
                 under: hide_mounts.under.to_string(),
-                fstype: hide_mounts.fstype.clone(),
+                fstype: &hide_mounts.fstype,
             })
             .collect(),
-        network_allow: policy.network_allow.clone(),
-        network_publish: policy.network_publish.clone(),
-        network_limits: policy.network_limits.clone(),
-        dns_upstream: policy.dns_upstream.clone(),
+        network_allow: &policy.network_allow,
+        network_publish: &policy.network_publish,
+        network_limits: &policy.network_limits,
+        dns_upstream: &policy.dns_upstream,
         shutdown_grace_seconds: policy.shutdown_grace_seconds,
         network_mode: policy.network_mode.name(),
         allow_nested_filtered: policy.allow_nested_filtered,
         env_mode: policy.env_mode.name(),
-        env_pass: policy.env_pass.clone(),
-        env_set: policy.env_set.clone(),
-        env_unset: policy.env_unset.clone(),
+        env_pass: &policy.env_pass,
+        env_set: &policy.env_set,
+        env_unset: &policy.env_unset,
         path_prepend: policy
             .path_prepend
             .iter()
@@ -462,9 +461,9 @@ fn merged_policy(policy: &Policy) -> MergedPolicy<'_> {
         secrets: policy
             .secrets
             .iter()
-            .map(|(name, path)| (name.clone(), path.to_string()))
+            .map(|(name, path)| (name.as_str(), path.to_string()))
             .collect(),
-        instead_of: policy.instead_of.clone(),
+        instead_of: &policy.instead_of,
         guards: policy
             .guards
             .iter()

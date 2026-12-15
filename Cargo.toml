@@ -5,7 +5,7 @@ members = ["crates/kakoi-net", "crates/kakoi-policy", "crates/kakoi-plan", "crat
 
 # Specification section 17: the version lives in one place. Both packages inherit it.
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -20,7 +20,7 @@ idna = "=1.1.0"
 hickory-proto = { version = "=0.26.4", features = ["dnssec-ring"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-native-certs = "=0.8.5"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.154"
 regex = "=1.13.2"
 shlex = "=2.0.1"

@@ -3,6 +3,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod common;
+#[path = "common/consumer.rs"]
+mod consumer;
 #[allow(dead_code)]
 #[path = "kakoi_net/fake_host.rs"]
 mod fake_host;
@@ -859,32 +861,7 @@ fn repeated_preparation_releases_descriptors_and_reaps_each_worker() {
 }
 
 fn compile_consumer(name: &str, source: &str) -> std::process::Output {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let directory = root
-        .join(if cfg!(target_env = "musl") {
-            "target/library-runtime-compile-musl"
-        } else {
-            "target/library-runtime-compile"
-        })
-        .join(name);
-    std::fs::create_dir_all(directory.join("src")).unwrap();
-    std::fs::write(directory.join("Cargo.toml"), format!(
-        "[workspace]\n[package]\nname='runtime-{name}'\nversion='0.0.0'\nedition='2021'\n[dependencies]\nkakoi-runtime={{path={:?}}}\n", root.join("crates/kakoi-runtime")
-    )).unwrap();
-    std::fs::write(directory.join("src/main.rs"), source).unwrap();
-    Command::new(env!("CARGO"))
-        .args(["check", "--offline", "--manifest-path"])
-        .arg(directory.join("Cargo.toml"))
-        .env(
-            "CARGO_TARGET_DIR",
-            root.join(if cfg!(target_env = "musl") {
-                "target/library-runtime-compile-target-musl"
-            } else {
-                "target/library-runtime-compile-target"
-            }),
-        )
-        .output()
-        .unwrap()
+    consumer::check("kakoi-runtime", name, source)
 }
 
 // @kotowari[REQ-library-105, EX-library-109]

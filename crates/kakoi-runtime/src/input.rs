@@ -60,6 +60,10 @@ impl HostContext {
     pub fn environment(&self) -> &BTreeMap<OsString, OsString> {
         &self.env
     }
+
+    pub(crate) fn into_parts(self) -> (PathBuf, BTreeMap<OsString, OsString>) {
+        (self.cwd, self.env)
+    }
 }
 
 impl fmt::Debug for HostContext {

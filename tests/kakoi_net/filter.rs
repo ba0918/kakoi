@@ -34,9 +34,7 @@ fn ip(namespace: &NetworkNamespace, args: &[&str]) {
     );
 }
 
-// @kotowari[REQ-001, REQ-030, REQ-015, REQ-016, REQ-017, EX-079, EX-313, EX-028]
-#[test]
-fn kernel_filter_matches_address_protocol_and_port_in_both_families() {
+fn connected_namespaces() -> (NetworkNamespace, NetworkNamespace) {
     let client = NetworkNamespace::create().unwrap();
     let server = NetworkNamespace::create_within(&client).unwrap();
     ip(
@@ -60,16 +58,6 @@ fn kernel_filter_matches_address_protocol_and_port_in_both_families() {
         ip(
             namespace,
             &[
-                "addr",
-                "add",
-                &format!("198.18.0.{suffix}/24"),
-                "dev",
-                interface,
-            ],
-        );
-        ip(
-            namespace,
-            &[
                 "-6",
                 "addr",
                 "add",
@@ -80,6 +68,15 @@ fn kernel_filter_matches_address_protocol_and_port_in_both_families() {
             ],
         );
     }
+    (client, server)
+}
+
+// @kotowari[REQ-001, REQ-030, REQ-015, REQ-016, REQ-017, EX-079, EX-313, EX-028]
+#[test]
+fn kernel_filter_matches_address_protocol_and_port_in_both_families() {
+    let (client, server) = connected_namespaces();
+    ip(&client, &["addr", "add", "198.18.0.1/24", "dev", "app0"]);
+    ip(&server, &["addr", "add", "198.18.0.2/24", "dev", "srv0"]);
     ip(&server, &["addr", "add", "198.18.0.3/24", "dev", "srv0"]);
     ip(
         &server,
@@ -892,32 +889,13 @@ fn a_late_staging_never_leaves_the_permission_past_the_answer_expiry() {
 // @kotowari[REQ-141, EX-314, EX-085]
 #[test]
 fn a_rule_for_all_of_ipv6_does_not_reach_link_local() {
-    let client = NetworkNamespace::create().unwrap();
-    let server = NetworkNamespace::create_within(&client).unwrap();
-    ip(
-        &client,
-        &[
-            "link",
-            "add",
-            "app0",
-            "type",
-            "veth",
-            "peer",
-            "name",
-            "srv0",
-            "netns",
-            &server.keeper_pid().to_string(),
-        ],
-    );
+    let (client, server) = connected_namespaces();
     for (namespace, interface, suffix) in [(&client, "app0", "1"), (&server, "srv0", "2")] {
-        ip(namespace, &["link", "set", "lo", "up"]);
-        ip(namespace, &["link", "set", interface, "up"]);
-        for address in [format!("fd00:1::{suffix}/64"), format!("fe80::{suffix}/64")] {
-            ip(
-                namespace,
-                &["-6", "addr", "add", &address, "dev", interface, "nodad"],
-            );
-        }
+        let address = format!("fe80::{suffix}/64");
+        ip(
+            namespace,
+            &["-6", "addr", "add", &address, "dev", interface, "nodad"],
+        );
     }
     let script = filter::compile_static(
         &[FilterRule {
@@ -997,39 +975,7 @@ for address in [('fd00:1::2', 8080), ('fd00:1::2', 8081), ('fe80::2%app0', 8080)
 /// A client namespace joined to a server namespace by a veth pair, with
 /// fd00:1::1 and fd00:1::2, and a UDP echo on the server's port 8080.
 fn udp_echo_pair() -> (NetworkNamespace, NetworkNamespace, Server) {
-    let client = NetworkNamespace::create().unwrap();
-    let server = NetworkNamespace::create_within(&client).unwrap();
-    ip(
-        &client,
-        &[
-            "link",
-            "add",
-            "app0",
-            "type",
-            "veth",
-            "peer",
-            "name",
-            "srv0",
-            "netns",
-            &server.keeper_pid().to_string(),
-        ],
-    );
-    for (namespace, interface, suffix) in [(&client, "app0", "1"), (&server, "srv0", "2")] {
-        ip(namespace, &["link", "set", "lo", "up"]);
-        ip(namespace, &["link", "set", interface, "up"]);
-        ip(
-            namespace,
-            &[
-                "-6",
-                "addr",
-                "add",
-                &format!("fd00:1::{suffix}/64"),
-                "dev",
-                interface,
-                "nodad",
-            ],
-        );
-    }
+    let (client, server) = connected_namespaces();
     let mut echo = Server(
         server
             .command("/usr/bin/python3")

@@ -1,6 +1,6 @@
 //! The written layers of a policy and their merge (specification sections 5.3 and 5.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
@@ -174,6 +174,21 @@ pub struct GuardEntry {
 /// except `path-prepend` where it goes first), scalars take the upper layer, tables merge by
 /// key with the upper layer winning.
 pub fn merge(layers: &[Layer]) -> Result<Policy, Diagnostic> {
+    let mut policy = initial_policy(layers)?;
+    let mut seen = HashSet::new();
+    for layer in layers {
+        merge_layer(&mut policy, layer, &mut seen)?;
+    }
+    policy.path_prepend = layers
+        .iter()
+        .rev()
+        .flat_map(|layer| &layer.policy.env.path_prepend)
+        .cloned()
+        .collect();
+    check_merged(policy)
+}
+
+fn initial_policy(layers: &[Layer]) -> Result<Policy, Diagnostic> {
     let network_settings_present = layers.iter().any(|layer| {
         let network = &layer.policy.network;
         layer.policy.process.shutdown_grace_seconds.is_some()
@@ -192,7 +207,7 @@ pub fn merge(layers: &[Layer]) -> Result<Policy, Diagnostic> {
             "network settings require an explicit `network.mode` in a layer",
         ));
     }
-    let mut policy = Policy {
+    Ok(Policy {
         mounts_mode: strictest_mode(layers.iter().map(|layer| layer.policy.mounts.mode)),
         mounts_system: layers
             .iter()
@@ -218,72 +233,74 @@ pub fn merge(layers: &[Layer]) -> Result<Policy, Diagnostic> {
         commands_mode: strictest_mode(layers.iter().map(|layer| layer.policy.commands.mode)),
         commands_allow: Vec::new(),
         guards: Vec::new(),
-    };
-    for layer in layers {
-        let file = &layer.policy;
-        file.process.validate().map_err(Diagnostic::policy)?;
-        if let Some(seconds) = file.process.shutdown_grace_seconds {
-            policy.shutdown_grace_seconds = seconds;
-        }
-        for (directive, paths) in [
-            (Directive::Rw, &file.mounts.rw),
-            (Directive::RwFile, &file.mounts.rw_file),
-            (Directive::RwCopy, &file.mounts.rw_copy),
-            (Directive::Ro, &file.mounts.ro),
-            (Directive::Hide, &file.mounts.hide),
-        ] {
-            policy.mounts.extend(paths.iter().map(|path| MountItem {
-                directive,
-                path: path.clone(),
-                origin: layer.origin.clone(),
-            }));
-        }
-        policy.scan.extend(file.mounts.scan.iter().cloned());
-        policy
-            .hide_mounts
-            .extend(file.mounts.hide_mounts.iter().cloned());
-        if let Some(mode) = file.network.mode {
-            policy.network_mode = mode;
-        }
-        if let Some(allow) = file.network.allow_nested_filtered {
-            policy.allow_nested_filtered = allow;
-        }
-        policy.network_publish.extend(&file.network.publish);
-        policy
-            .dns_upstream
-            .extend(file.network.dns_upstream.iter().cloned());
-        policy.network_limits = file
-            .network
-            .limits
-            .apply(&policy.network_limits)
-            .map_err(Diagnostic::policy)?;
-        for rule in &file.network.allow {
-            if !policy.network_allow.contains(rule) {
-                policy.network_allow.push(rule.clone());
-            }
-        }
-        if let Some(mode) = file.env.mode {
-            policy.env_mode = mode;
-        }
-        policy.env_pass.extend(file.env.pass.iter().cloned());
-        policy.env_set.extend(file.env.set.clone());
-        policy.env_unset.extend(file.env.unset.iter().cloned());
-        policy
-            .path_prepend
-            .splice(0..0, file.env.path_prepend.iter().cloned());
-        policy.secrets.extend(file.secrets.clone());
-        policy.instead_of.extend(file.git.instead_of.clone());
-        policy
-            .commands_allow
-            .extend(file.commands.allow.iter().cloned());
-        policy
-            .guards
-            .extend(file.commands.guard.iter().map(|rule| GuardEntry {
-                rule: rule.clone(),
-                origin: layer.origin.clone(),
-            }));
+    })
+}
+
+fn merge_layer<'a>(
+    policy: &mut Policy,
+    layer: &'a Layer,
+    seen: &mut HashSet<&'a crate::network::Allow>,
+) -> Result<(), Diagnostic> {
+    let file = &layer.policy;
+    file.process.validate().map_err(Diagnostic::policy)?;
+    if let Some(seconds) = file.process.shutdown_grace_seconds {
+        policy.shutdown_grace_seconds = seconds;
     }
-    check_merged(policy)
+    for (directive, paths) in [
+        (Directive::Rw, &file.mounts.rw),
+        (Directive::RwFile, &file.mounts.rw_file),
+        (Directive::RwCopy, &file.mounts.rw_copy),
+        (Directive::Ro, &file.mounts.ro),
+        (Directive::Hide, &file.mounts.hide),
+    ] {
+        policy.mounts.extend(paths.iter().map(|path| MountItem {
+            directive,
+            path: path.clone(),
+            origin: layer.origin.clone(),
+        }));
+    }
+    policy.scan.extend(file.mounts.scan.iter().cloned());
+    policy
+        .hide_mounts
+        .extend(file.mounts.hide_mounts.iter().cloned());
+    if let Some(mode) = file.network.mode {
+        policy.network_mode = mode;
+    }
+    if let Some(allow) = file.network.allow_nested_filtered {
+        policy.allow_nested_filtered = allow;
+    }
+    policy.network_publish.extend(&file.network.publish);
+    policy
+        .dns_upstream
+        .extend(file.network.dns_upstream.iter().cloned());
+    policy.network_limits = file
+        .network
+        .limits
+        .apply(&policy.network_limits)
+        .map_err(Diagnostic::policy)?;
+    for rule in &file.network.allow {
+        if seen.insert(rule) {
+            policy.network_allow.push(rule.clone());
+        }
+    }
+    if let Some(mode) = file.env.mode {
+        policy.env_mode = mode;
+    }
+    policy.env_pass.extend(file.env.pass.iter().cloned());
+    policy.env_set.extend(file.env.set.clone());
+    policy.env_unset.extend(file.env.unset.iter().cloned());
+    policy.secrets.extend(file.secrets.clone());
+    policy.instead_of.extend(file.git.instead_of.clone());
+    policy
+        .commands_allow
+        .extend(file.commands.allow.iter().cloned());
+    policy
+        .guards
+        .extend(file.commands.guard.iter().map(|rule| GuardEntry {
+            rule: rule.clone(),
+            origin: layer.origin.clone(),
+        }));
+    Ok(())
 }
 
 /// The rules only the merged policy can break, checked in the order their diagnostics

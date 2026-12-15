@@ -133,7 +133,7 @@ impl<W> DnsRequests<W> {
             Err(error) => return Err((error, recipient)),
         };
         // Check every requester before sharing a slot, even with an identical key.
-        if self.gate.authorized_rules(&question).is_empty() {
+        if self.gate.authorized_rules(&question).next().is_none() {
             return reply(&question, recipient, ResponseCode::Refused);
         }
         if self.held.get(&key).is_some_and(|until| now < *until) {
@@ -174,9 +174,8 @@ impl<W> DnsRequests<W> {
         let Some(index) = self.running.iter().position(|entry| entry.id == id) else {
             return;
         };
-        let Ok(key) = self.running[index].question.resolution_key(self.generation) else {
-            return;
-        };
+        let mut key = self.running[index].key.clone();
+        key.generation = self.generation;
         if self
             .running
             .iter()
@@ -218,17 +217,14 @@ impl<W> DnsRequests<W> {
             Err(_) => code == ResponseCode::ServFail,
         };
         // Work of replaced settings informs nothing: its answer may be theirs.
-        let current = running
-            .question
-            .resolution_key(self.generation)
-            .is_ok_and(|key| key == running.key);
+        let current = running.key.generation == self.generation;
+        let waiters = self.pool.complete_key(&running.key, id);
         if current && failed {
-            self.hold(running.key.clone(), now);
+            self.hold(running.key, now);
         } else if let (true, Ok(answer)) = (current, &result) {
-            self.keep(running.key.clone(), &answer.message, running.started, now);
+            self.keep(running.key, &answer.message, running.started, now);
         }
-        self.pool
-            .complete(id)
+        waiters
             .into_iter()
             .map(|waiter| {
                 let wire = result
