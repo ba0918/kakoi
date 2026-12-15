@@ -19,16 +19,15 @@ impl DnsGate {
         }
     }
 
-    pub(super) fn authorized_rules(&self, question: &Question) -> Vec<usize> {
+    pub(super) fn authorized_rules(&self, question: &Question) -> impl Iterator<Item = usize> + '_ {
         let name = question.message.queries[0].name().to_ascii();
         self.policy
             .iter()
             .enumerate()
-            .filter_map(|(index, rule)| match &rule.destination {
+            .filter_map(move |(index, rule)| match &rule.destination {
                 Destination::Dns(pattern) if pattern.matches(&name) => Some(index),
                 _ => None,
             })
-            .collect()
     }
 
     /// The resolver receives only authorized initial questions and original allow
@@ -41,7 +40,7 @@ impl DnsGate {
         resolve: impl FnOnce(&[u8], &[usize]) -> Result<Vec<u8>, DnsError>,
     ) -> Result<Vec<u8>, DnsError> {
         let question = Question::parse(wire)?;
-        let matched = self.authorized_rules(&question);
+        let matched: Vec<_> = self.authorized_rules(&question).collect();
         let result = if matched.is_empty() {
             Err(DnsError::PolicyDenied)
         } else {

@@ -757,6 +757,34 @@ fn generated_items_replace_written_items() {
     assert_eq!(resolved.items[0].origin, ItemOrigin::Scan);
 }
 
+// @kotowari[REQ-171]
+#[test]
+fn a_scan_and_a_secret_aliasing_one_file_leave_one_hide_with_the_secret_origin() {
+    let resolved = resolve_with(
+        &layers(
+            &format!("{SCAN_ENV}\n[secrets]\nTOKEN = '/vault/link'"),
+            None,
+            &[],
+            &[],
+        ),
+        &variables(),
+        Facts::new()
+            .dir("/home/u/proj")
+            .scan_hit("/home/u/proj/.env", file_at("/vault/value"))
+            .link_to_file("/vault/link", "/vault/value")
+            .mount_facts(),
+    )
+    .unwrap();
+    assert_eq!(
+        order(&resolved),
+        [(Directive::Hide, Path::new("/vault/value"))]
+    );
+    assert_eq!(
+        resolved.items[0].origin,
+        ItemOrigin::SecretFile("TOKEN".into())
+    );
+}
+
 // @kotowari[REQ-172]
 #[test]
 fn a_hidden_ancestor_does_not_hide_an_rw_worktree() {

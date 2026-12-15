@@ -178,13 +178,13 @@ fn render_full(text: &mut String, plan: &Plan) {
     render_left_visible_and_skipped_paths(text, plan);
     render_guards(text, plan);
     text.push_str("environment:\n");
-    for (name, value) in plan.environment.shown() {
+    for (name, value) in plan.environment.shown_entries() {
         match value {
             Some(value) => {
-                let _ = writeln!(text, "  {}={}", shown(&name), shown(&value));
+                let _ = writeln!(text, "  {}={}", shown(name), shown(value));
             }
             None => {
-                let _ = writeln!(text, "  {}=<secret, not shown>", shown(&name));
+                let _ = writeln!(text, "  {}=<secret, not shown>", shown(name));
             }
         }
     }
@@ -347,6 +347,13 @@ fn render_network_rules(text: &mut String, policy: &Policy) {
 
 fn render_policy(text: &mut String, policy: &Policy) {
     text.push_str("policy (merged):\n");
+    render_mounts_and_commands(text, policy);
+    render_network_policy(text, policy);
+    render_environment_policy(text, policy);
+    render_guards_and_git(text, policy);
+}
+
+fn render_mounts_and_commands(text: &mut String, policy: &Policy) {
     let _ = writeln!(text, "  mounts.mode = {}", policy.mounts_mode.name());
     let _ = writeln!(text, "  mounts.system = {}", policy.mounts_system);
     let _ = writeln!(text, "  commands.mode = {}", policy.commands_mode.name());
@@ -384,6 +391,9 @@ fn render_policy(text: &mut String, policy: &Policy) {
             list(&hide_mounts.fstype)
         );
     }
+}
+
+fn render_network_policy(text: &mut String, policy: &Policy) {
     let _ = writeln!(text, "  network.mode = {}", policy.network_mode.name());
     if policy.allow_nested_filtered {
         text.push_str("  network.allow-nested-filtered = true\n");
@@ -432,6 +442,9 @@ fn render_policy(text: &mut String, policy: &Policy) {
             policy.shutdown_grace_seconds
         );
     }
+}
+
+fn render_environment_policy(text: &mut String, policy: &Policy) {
     let _ = writeln!(text, "  env.mode = {}", policy.env_mode.name());
     let _ = writeln!(text, "  env.pass = {}", list(&policy.env_pass));
     for (name, value) in &policy.env_set {
@@ -462,6 +475,9 @@ fn render_policy(text: &mut String, policy: &Policy) {
             escape_control(&path.to_string())
         );
     }
+}
+
+fn render_guards_and_git(text: &mut String, policy: &Policy) {
     for entry in &policy.guards {
         let rule = serde_json::to_string(&entry.rule).expect("a rule serializes");
         let _ = writeln!(
