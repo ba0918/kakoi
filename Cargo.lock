@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "clap",
  "kakoi-linux",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi-linux"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kakoi-plan",
  "kakoi-policy",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi-net"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "hickory-proto",
  "kakoi-linux",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi-plan"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kakoi-policy",
  "serde",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi-policy"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "idna",
  "regex",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "kakoi-runtime"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kakoi-linux",
  "kakoi-net",
