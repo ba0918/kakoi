@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-19
+
+### Fixed
+
+- Projects that use Kakoi as a Rust dependency can resolve it without an existing
+  lockfile again. Kakoi now pins `serde` 1.0.230 instead of the yanked 1.0.229.
+
+### Changed
+
+- DNS over TLS now prefers hybrid post-quantum key exchange (`X25519MLKEM768`)
+  when the upstream supports it. Rustls 0.23.48 and Hickory now share the
+  `aws-lc-rs` crypto provider. No policy changes are required.
+
 ## [0.8.0] - 2026-12-14
 
 ### Changed
@@ -325,7 +338,8 @@ layered policy, and returns the command's exit code unchanged.
   of a profile and a shim with its tool section filled in, shows a diff, and waits for approval
   before writing.
 
-[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/ba0918/kakoi/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ba0918/kakoi/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ba0918/kakoi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ba0918/kakoi/compare/v0.5.0...v0.6.0
