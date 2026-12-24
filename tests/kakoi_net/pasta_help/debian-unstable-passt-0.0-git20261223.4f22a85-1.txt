@@ -32,7 +32,7 @@ connect it via pasta.
     default: 65520: maximum 802.3 MTU minus 802.3 header
                     length, rounded to 32 bits (IPv4 words)
   -a, --address ADDR	Assign IPv4 or IPv6 address ADDR[/PREFIXLEN]
-    can be specified zero to two times (for IPv4 and IPv6)
+    can be specified up to a maximum of 32 times
     default: use addresses from interface with default route
   -n, --netmask MASK	Assign IPv4 MASK, dot-decimal or bits
     default: netmask from matching address on the host
@@ -58,6 +58,9 @@ connect it via pasta.
     a single, empty option disables the DNS search list
   -H, --hostname NAME 	Hostname to configure client with
   --fqdn NAME		FQDN to configure client with
+  --dhcp-opt CODE,VAL	Set DHCP option CODE to VAL
+  --dhcp-boot FILE	Boot file name for network boot
+  --dhcpv6-opt CODE,VAL	Set DHCPv6 option CODE to VAL
     default: don't use any search list
   --dhcp-dns		Pass DNS list via DHCP/DHCPv6/NDP
   --dhcp-search	Pass list via DHCP/DHCPv6/NDP
@@ -131,6 +134,7 @@ connect it via pasta.
     implied if PATH or NAME are given without --userns
   --no-netns-quit	Don't quit if filesystem-bound target
   			network namespace is deleted
+  --no-pidns		Don't spawn command in a new PID namespace
   --config-net		Configure tap interface in namespace
   --no-copy-routes	DEPRECATED:
 			Don't copy all routes to namespace
@@ -139,3 +143,4 @@ connect it via pasta.
   --ns-mac-addr ADDR	Set MAC address on tap interface
   --no-splice		Disable inbound socket splicing
   --splice-only	Only enable loopback forwarding
+  --pass-fds		Preserve open file descriptors
