@@ -860,8 +860,8 @@ fn self_test_wait_future() {
     assert!(canceled.as_mut().poll(&mut context).is_pending());
     drop(canceled);
     assert!(running.outcome().is_none());
-    let mut first = Box::pin(running.wait_async());
-    let mut second = Box::pin(running.wait_async());
+    let mut first = std::pin::pin!(running.wait_async());
+    let mut second = std::pin::pin!(running.wait_async());
     assert!(first.as_mut().poll(&mut context).is_pending());
     assert!(second.as_mut().poll(&mut context).is_pending());
     input.write_all(b"still running").unwrap();
@@ -880,7 +880,7 @@ fn self_test_wait_future() {
     notified
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap();
-    let mut ready_future = Box::pin(running.wait_async());
+    let mut ready_future = std::pin::pin!(running.wait_async());
     let Poll::Ready(ready_result) = ready_future.as_mut().poll(&mut context) else {
         panic!("finished wait was pending")
     };
