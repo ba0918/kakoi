@@ -71,8 +71,8 @@ user, network, and PID namespace that stands in for the host, created with `unsh
 util-linux, so that their addresses and ports never meet the real host's. That namespace's root
 cannot map root to itself without capabilities, which a kakoi nested inside a `filtered`
 isolation has to do, so the tests that nest `filtered` in `filtered` start the outer kakoi as
-user 1000 in a user namespace of its own (`unshare --map-user`), as on a real host. The verified build is Debian trixie-backports
-`passt 0.0~git20260728.f8df3f1-1~bpo13+1`, which CI fetches and checks by digest.
+user 1000 in a user namespace of its own (`unshare --map-user`), as on a real host. The verified build is Debian unstable
+`passt 0.0~git20261223.4f22a85-1`, which CI fetches from snapshot.debian.org and checks by digest.
 
 The tests run as an ordinary user: the ones about unreadable files make a file of mode 000,
 which root reads anyway.

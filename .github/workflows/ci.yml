@@ -63,14 +63,16 @@ jobs:
           nft --version
 
       # The filtered tests carry real traffic through pasta. Ubuntu's own package is older
-      # than the release the initial filtered support was verified with, so that Debian
-      # backports build is fetched, checked against its published digest, and unpacked
-      # (not installed). The tests find it through KAKOI_TEST_PASTA.
+      # than the release filtered support is verified with, so that Debian unstable build
+      # is fetched, checked against its published digest, and unpacked (not installed).
+      # It comes from snapshot.debian.org, not the archive's pool: the pool drops an
+      # unstable build once a newer one is uploaded, and the snapshot URL stays.
+      # The tests find it through KAKOI_TEST_PASTA.
       - name: Fetch the verified pasta
         run: |
-          url=https://deb.debian.org/debian/pool/main/p/passt/passt_0.0~git20260728.f8df3f1-1~bpo13+1_amd64.deb
+          url=https://snapshot.debian.org/archive/debian/20261224T023605Z/pool/main/p/passt/passt_0.0~git20261223.4f22a85-1_amd64.deb
           curl -fsSLo "$RUNNER_TEMP/passt.deb" "$url"
-          echo "c8ac47eb51979289f8bbb1761d9954cf1ee8dd1ac42ea5d2ce5136330099f43a  $RUNNER_TEMP/passt.deb" | sha256sum -c -
+          echo "4d37e10e812aa0923d9fa1fc502cb931c8fa4f7541b6cb8e88578f7381e0afe1  $RUNNER_TEMP/passt.deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/passt.deb" "$RUNNER_TEMP/passt"
           "$RUNNER_TEMP/passt/usr/bin/pasta" --version
           echo "KAKOI_TEST_PASTA=$RUNNER_TEMP/passt/usr/bin/pasta" >> "$GITHUB_ENV"
@@ -167,9 +169,9 @@ jobs:
       # The same verified build `check` uses. Here it goes on PATH, where the product looks.
       - name: Fetch the verified pasta
         run: |
-          url=https://deb.debian.org/debian/pool/main/p/passt/passt_0.0~git20260728.f8df3f1-1~bpo13+1_amd64.deb
+          url=https://snapshot.debian.org/archive/debian/20261224T023605Z/pool/main/p/passt/passt_0.0~git20261223.4f22a85-1_amd64.deb
           curl -fsSLo "$RUNNER_TEMP/passt.deb" "$url"
-          echo "c8ac47eb51979289f8bbb1761d9954cf1ee8dd1ac42ea5d2ce5136330099f43a  $RUNNER_TEMP/passt.deb" | sha256sum -c -
+          echo "4d37e10e812aa0923d9fa1fc502cb931c8fa4f7541b6cb8e88578f7381e0afe1  $RUNNER_TEMP/passt.deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/passt.deb" "$RUNNER_TEMP/passt"
           echo "$RUNNER_TEMP/passt/usr/bin" >> "$GITHUB_PATH"
 

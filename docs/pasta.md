@@ -38,14 +38,14 @@ the same check `kakoi` makes when `pasta` ends during its start.
 
 ## Versions
 
-passt names its releases by date and commit, as in the upstream tag `2026_07_28.f8df3f1`.
+passt names its releases by date and commit, as in the upstream tag `2026_12_23.4f22a85`.
 Distributions number the same releases their own way, so compare the check above rather than a
 version string.
 
 - Oldest release with every option: `2024_10_30`.
 - Recommended: `2026_07_16` or later. The meaning of `--host-lo-to-ns-lo` changed in that
   release, and the releases before it have not been tested with `kakoi`.
-- Tested: `2026_07_28.f8df3f1`.
+- Tested: `2026_12_23.4f22a85`.
 
 ## Build pasta from source
 
@@ -56,7 +56,7 @@ and Ubuntu, `sudo apt install git gcc make`), and takes well under a minute:
 ```sh
 git clone https://passt.top/passt
 cd passt
-git checkout 2026_07_28.f8df3f1
+git checkout 2026_12_23.4f22a85
 make
 make install prefix="$HOME/.local"
 ```
