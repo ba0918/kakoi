@@ -164,7 +164,7 @@ fn stopped_pasta_is_not_healthy_and_is_reaped_on_drop() {
 
 // The usage text of the verified pasta, saved from its `--help`.
 const VERIFIED_HELP: &str =
-    include_str!("pasta_help/debian-trixie-backports-passt-0.0-git20260728.f8df3f1-1-bpo13+1.txt");
+    include_str!("pasta_help/debian-unstable-passt-0.0-git20261223.4f22a85-1.txt");
 // The usage text of Ubuntu 24.04's pasta, saved from its `--help`. It is saved
 // rather than run because the machines running the tests need not have it.
 const UBUNTU_24_04_HELP: &str =
