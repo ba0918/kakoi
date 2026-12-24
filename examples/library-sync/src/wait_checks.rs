@@ -70,13 +70,13 @@ pub fn registration_race(completion: bool) {
             outcome
         });
         if completion {
-            let mut future = Box::pin(running.wait_async());
+            let mut future = std::pin::pin!(running.wait_async());
             let Poll::Ready(outcome) = future.as_mut().poll(&mut context) else {
                 panic!("completed outcome was lost during registration")
             };
             assert!(Arc::ptr_eq(&outcome, &producer.join().unwrap()));
         } else {
-            let mut future = Box::pin(events.recv_async());
+            let mut future = std::pin::pin!(events.recv_async());
             let Poll::Ready(kakoi_runtime::EventRead::Event(event)) =
                 future.as_mut().poll(&mut context)
             else {
