@@ -26,6 +26,12 @@ updates:
       - /examples/library-async
       - /examples/library-policy
       - /examples/library-sync
+    # Works around dependabot/dependabot-core#17352: the root manifest is fetched a
+    # second time as `../Cargo.toml`, the grouped update loses the real one and stops
+    # with "No Cargo.toml!". GitHub drops patterns that contain `..`, so `.?` stands
+    # in for it; no real manifest here matches. Remove once that issue is fixed.
+    exclude-paths:
+      - '.?/Cargo.toml'
     schedule:
       interval: weekly
     cooldown:
