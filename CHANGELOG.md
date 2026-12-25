@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-25
+
+### Security
+
+- The release binaries and `Cargo.lock` no longer contain dependency versions with
+  open RustSec advisories. `rustls-webpki` 0.103.17 rejects certificate paths through
+  distrusted emSign intermediates; Kakoi verifies DNS over TLS upstreams with it
+  (RUSTSEC-2026-0382). `serde_json` 1.0.157 fixes a stack overflow on crafted input
+  and two smaller parsing defects (RUSTSEC-2026-0650, RUSTSEC-2026-0649,
+  RUSTSEC-2026-0659). `url` 2.5.9 fixes a stack overflow in `Url::origin()`
+  (RUSTSEC-2026-0592). No Kakoi behavior or policy changes.
+
+### Changed
+
+- Projects that use Kakoi as a Rust dependency now resolve the exact versions
+  `libc` 0.2.192, `rustls` 0.23.49, `serde_json` 1.0.157, and `socket2` 0.6.7. A
+  project that pins a different version of one of these has to move to it.
+- `filtered` is now verified with `pasta` `2026_12_23.4f22a85` (Debian unstable
+  `passt 0.0~git20261223.4f22a85-1`), up from `2026_07_28.f8df3f1`. The minimum
+  `pasta` Kakoi accepts is unchanged.
+
 ## [0.8.1] - 2026-12-19
 
 ### Fixed
@@ -338,7 +359,8 @@ layered policy, and returns the command's exit code unchanged.
   of a profile and a shim with its tool section filled in, shows a diff, and waits for approval
   before writing.
 
-[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/ba0918/kakoi/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/ba0918/kakoi/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/ba0918/kakoi/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/ba0918/kakoi/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ba0918/kakoi/compare/v0.6.0...v0.7.0
