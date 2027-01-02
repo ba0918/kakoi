@@ -1,0 +1,18 @@
+# Lets kakoi create the user namespace its `filtered` network mode needs while
+# kernel.apparmor_restrict_unprivileged_userns stays on. Programs kakoi starts
+# that have no profile of their own get the permission too, and without Ubuntu's
+# bwrap-userns-restrict that includes bwrap. Load that profile as well: with it,
+# /usr/bin/bwrap takes it and the commands inside the isolation stay restricted.
+#
+# Change the path on the `profile` line to where your kakoi is; see
+# docs/getting-started.md.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile kakoi /usr/local/bin/kakoi flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/kakoi>
+}

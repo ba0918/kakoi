@@ -35,8 +35,10 @@ that carry them.
   unstable `0.0~git20261223.4f22a85-1`), `nft` (nftables), and `/dev/net/tun`.
   A distribution's `pasta` can be too old; [Installing pasta](docs/pasta.md) shows how to check
   yours and build a newer one.
-  On Ubuntu 24.04 and later it also needs the user namespace restriction turned off: the
-  `bwrap` profile is not enough. `host` and `none` need none of them.
+  On Ubuntu 24.04 and later `kakoi` itself also needs permission to use a user namespace: the
+  `bwrap` profile is not enough, and
+  [a profile for `kakoi`](docs/getting-started.md#install-a-profile-for-kakoi) grants it.
+  `host` and `none` need none of these.
 - A Rust toolchain, 1.88 or later, only to build from source
 
 ## Install

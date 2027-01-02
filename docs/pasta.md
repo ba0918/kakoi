@@ -77,6 +77,6 @@ is missing.
 
 ## Ubuntu 24.04 and later
 
-On Ubuntu 24.04 and later, a new `pasta` is not enough: `filtered` also needs the restriction on
-unprivileged user namespaces turned off. See
+On Ubuntu 24.04 and later, a new `pasta` is not enough: `kakoi` must also be allowed to create an
+unprivileged user namespace. See
 [Allowing the user namespace](getting-started.md#allowing-the-user-namespace-on-ubuntu-2404-and-later).

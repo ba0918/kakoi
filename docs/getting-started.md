@@ -44,41 +44,146 @@ sysctl kernel.apparmor_restrict_unprivileged_userns
 
 `1` means it does. A machine with no such key does not carry the restriction at all.
 
-Two ways to allow the namespace, and they are not interchangeable:
+What has to be allowed depends on the network mode:
 
-- Turn the restriction off for the machine:
+- `host` and `none` need it for `bwrap` only.
+- `filtered` needs it for `kakoi` as well: `kakoi` and `pasta` create user namespaces outside
+  `bwrap`, where a profile for `bwrap` does not reach. With the restriction on and no profile for
+  `kakoi`, a `filtered` launch stops with exit code 125 before the command runs, saying
 
-  ```sh
-  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  ```
+  kakoi: bwrap: start pasta: create user/network namespace: Permission denied (os error 13)
   ```
 
-  This lasts until the next boot; a line in `/etc/sysctl.d/` keeps it. It is the blunt one: the
-  restriction stops applying to every unconfined program, not only to `bwrap`.
-- Load the AppArmor profile Ubuntu ships for `bwrap`, `bwrap-userns-restrict` under
-  `/usr/share/apparmor/extra-profiles/`, which leaves the restriction in place for everything
-  else. **A command that sandboxes itself then cannot start inside the isolation.** The profile
-  lets `bwrap` make a user namespace and denies the same to whatever `bwrap` starts, so an LLM
-  CLI carrying a bubblewrap sandbox of its own stops with `bwrap: No permissions to create new
-  namespace`. Setting the sysctl to `0` afterwards does not undo that — the profile is still
-  loaded, and a confined `bwrap` stays confined — so undoing it means unloading the profile:
-
-  ```sh
-  sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
-  ```
+There are two ways to allow it. Loading AppArmor profiles, as the next two sections do, leaves
+the sysctl on; what the profiles for `kakoi` open, and to which programs, is described
+[below](#install-a-profile-for-kakoi). [Turning the restriction off](#turn-the-restriction-off)
+covers every mode at once, and every other program on the machine with it.
 
 Ubuntu describes the restriction in the
 [24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/).
 
-In `filtered` network mode `kakoi` itself and `pasta` create user namespaces too, outside
-`bwrap`, and the `bwrap` profile does not cover them: with the restriction on, loaded profile or
-not, a `filtered` launch stops with exit code 125 before the command runs, saying
+### Load Ubuntu's profile for `bwrap`
 
-```
-kakoi: bwrap: start pasta: create user/network namespace: Permission denied (os error 13)
+Ubuntu ships a profile for `/usr/bin/bwrap`, `bwrap-userns-restrict`. See whether it is loaded
+already:
+
+```sh
+sudo grep '^bwrap ' /sys/kernel/security/apparmor/profiles
 ```
 
-For `filtered`, turn the restriction off with the sysctl above. CI checks both outcomes on
-Ubuntu 24.04.
+If that prints nothing, install it from the `apparmor-profiles` package and load it:
+
+```sh
+sudo apt install apparmor-profiles
+sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+**A command that sandboxes itself then cannot start inside the isolation.** The profile
+lets `bwrap` make a user namespace and denies the same to whatever `bwrap` starts, so an LLM
+CLI carrying a bubblewrap sandbox of its own stops with `bwrap: No permissions to create new
+namespace`. To run such a command, install the nested profile below. Setting the sysctl to `0`
+does not undo it: the profile is still loaded, and a confined `bwrap` stays confined. Undoing it
+means unloading the profile and, only if you copied the file in the step above, deleting it:
+
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+sudo rm /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Do not unload it while you use the filtered profile below: it is what keeps the restriction on the
+commands inside the isolation.
+
+### Install a profile for `kakoi`
+
+This repository has two profiles for `kakoi`, and you install one of them:
+
+| | [`apparmor/kakoi`](../apparmor/kakoi) (filtered) | [`apparmor/kakoi-nested`](../apparmor/kakoi-nested) (nested) |
+|---|---|---|
+| `filtered` launches | allowed | allowed |
+| Commands inside the isolation | Ubuntu's restriction still holds them, on the two conditions below: they get no capabilities in a user namespace they create | anything started through `kakoi` can create a user namespace and hold capabilities in it, except that a program with an AppArmor profile of its own keeps it and stays limited by it |
+| A command that creates a user namespace inside the isolation, such as `bwrap` or `unshare -Ur` | fails, on the same conditions | runs |
+
+The filtered profile keeps the restriction on the commands inside only while Ubuntu's profile for
+`bwrap` is loaded and the `bwrap` that `kakoi` uses is `/usr/bin/bwrap`. A `bwrap` at another path,
+found earlier on `PATH`, is not covered by Ubuntu's profile.
+
+The outcomes in the table were observed on Ubuntu 26.04 (AppArmor 5.0.2), with a `pasta` installed under the
+home directory as [Installing pasta](pasta.md) describes.
+
+Choose the nested profile only when you run a command that creates user namespaces inside the
+isolation, such as an LLM CLI with a bubblewrap sandbox of its own. Otherwise choose the filtered
+one. Use the filtered profile together with Ubuntu's profile for `bwrap`, loaded
+[as above](#load-ubuntus-profile-for-bwrap): that profile is what keeps the restriction on the
+commands inside.
+
+1. Fetch the profile you chose, in an empty directory:
+
+   ```sh
+   cd "$(mktemp -d)"
+   curl -fsSL -o kakoi https://raw.githubusercontent.com/ba0918/kakoi/main/apparmor/kakoi
+   ```
+
+   For the nested profile, fetch `apparmor/kakoi-nested` instead, under the same local name:
+
+   ```sh
+   curl -fsSL -o kakoi https://raw.githubusercontent.com/ba0918/kakoi/main/apparmor/kakoi-nested
+   ```
+
+2. Change the path on the `profile` line to where your `kakoi` is. AppArmor applies the profile
+   by that path. For a `kakoi` installed with `mise`:
+
+   ```sh
+   sed -i '/^profile kakoi /s|/usr/local/bin/kakoi|@{HOME}/.local/share/mise/installs/github-ba0918-kakoi/*/kakoi|' kakoi
+   ```
+
+   The `*` stands for the version, so updating `kakoi` needs no new edit. If your `kakoi` is at
+   `/usr/local/bin/kakoi`, leave the line unchanged. Anywhere else, write the real path of the
+   binary, not a symbolic link to it: AppArmor matches the path a link resolves to. For `mise`,
+   the path above is the real one.
+
+   Check the line. It should show the path of your `kakoi`, and `/usr/local/bin/kakoi` only if
+   that is where it is:
+
+   ```sh
+   grep '^profile kakoi ' kakoi
+   ```
+
+3. Install and load it:
+
+   ```sh
+   sudo install -m 644 kakoi /etc/apparmor.d/kakoi
+   sudo apparmor_parser -r /etc/apparmor.d/kakoi
+   ```
+
+Both profiles are named `kakoi` and go to the same file, so installing one replaces the other. To
+remove whichever is installed, unload it and delete the file:
+
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/kakoi
+sudo rm /etc/apparmor.d/kakoi
+```
+
+Neither profile stops another program on the host, running as the same user, from getting the user
+namespace permission through `kakoi`. For example, a program `kakoi` starts from `PATH`, such as
+`pasta`, takes the permission over when it has no profile of its own, so a fake `pasta` placed
+earlier on `PATH` gets it too. This is outside what `kakoi` protects: the host, including that
+`PATH`, is the trusted side of [the trust boundary](security.md#the-trust-boundary), and only the
+isolated process is not.
+
+### Turn the restriction off
+
+Without any profile, the restriction can be turned off for the whole machine:
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+This lasts until the next boot; a line in `/etc/sysctl.d/` keeps it. It is the blunt one: the
+restriction stops applying to every unconfined program, not only to `kakoi` and `bwrap`. CI checks
+on Ubuntu 24.04 that, with no profile for `kakoi`, a `filtered` launch stops as quoted above while
+the restriction is on and runs once it is off.
 
 ## The first launch
 
