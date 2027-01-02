@@ -149,8 +149,9 @@ jobs:
     # Ubuntu 23.10 and later restrict unprivileged user namespaces, and `filtered` makes
     # them outside bwrap (kakoi itself and pasta), where the bwrap AppArmor profile does
     # not reach. getting-started.md states the outcome; this job keeps it true: with the
-    # restriction on, a `filtered` launch stops with 125 before the command runs, profile
-    # loaded or not, and with it off the command reaches what it is allowed to.
+    # restriction on and no profile for kakoi, a `filtered` launch stops with 125 before the
+    # command runs, bwrap profile loaded or not; with one of the profiles in apparmor/
+    # loaded, or with the restriction off, the command reaches what it is allowed to.
     runs-on: ubuntu-24.04
 
     steps:
@@ -220,6 +221,32 @@ jobs:
               || fail "$1: filtered did not name the refused namespace"
             ! grep -qF 'command ran' "$out" || fail "$1: the command ran"
           }
+          reached() {
+            launch "$kakoi" --policy-file "$policy" -- python3 -c "$reach"
+            [ "$code" -eq 0 ] || fail "$1: filtered exited $code"
+            grep -qF 'served by the runner' "$out" || fail "$1: the allowed server was not reached"
+          }
+          # The marker tells a command that failed inside from a launch that never got there.
+          inside() {
+            launch "$kakoi" -- sh -c 'echo "command ran"; exec "$@"' sh "$@"
+            grep -qF 'command ran' "$out" || fail "the isolation did not start: $*"
+          }
+          # A timeout or a missing command also exits non-zero, without being a refusal.
+          refused_inside() {
+            inside "${@:2}"
+            case "$code" in
+              0) fail "$1 inside the isolation" ;;
+              124 | 127) fail "the command inside exited $code, which is not a refusal: ${*:2}" ;;
+            esac
+          }
+          # Loads a profile from the repository the way getting-started.md says to, for the
+          # kakoi built here.
+          load() {
+            sed "/^profile kakoi /s|/usr/local/bin/kakoi|$kakoi|" "$1" > "$RUNNER_TEMP/kakoi.apparmor"
+            grep -F "profile kakoi $kakoi " "$RUNNER_TEMP/kakoi.apparmor" \
+              && sudo apparmor_parser -r "$RUNNER_TEMP/kakoi.apparmor"
+          }
+          inner_bwrap=(bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /bin/true)
 
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           refused "restricted"
@@ -229,12 +256,60 @@ jobs:
           launch "$kakoi" -- true
           [ "$code" -eq 0 ] || fail "restricted with the bwrap profile: host exited $code"
           refused "restricted with the bwrap profile"
+
+          # A profile that does not load is a failure of its own form only, so that one run
+          # shows the outcome of both.
+          if load apparmor/kakoi; then
+            launch "$kakoi" -- true
+            [ "$code" -eq 0 ] || fail "filtered profile: host exited $code"
+            reached "filtered profile"
+            refused_inside "filtered profile: bwrap started" "${inner_bwrap[@]}"
+            refused_inside "filtered profile: unshare -Ur succeeded" unshare -Ur true
+            sudo apparmor_parser -R "$RUNNER_TEMP/kakoi.apparmor"
+          else
+            fail "apparmor/kakoi did not load"
+          fi
+
+          # A program with a profile of its own, to see that the nested profile leaves it on.
+          own=$RUNNER_TEMP/own-profile
+          cp /usr/bin/grep "$own"
+          cat > "$RUNNER_TEMP/own.apparmor" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile kakoi-ci-own $own flags=(attach_disconnected,mediate_deleted) {
+            file,
+          }
+          EOF
+          own_loaded=0
+          if sudo apparmor_parser -r "$RUNNER_TEMP/own.apparmor"; then
+            own_loaded=1
+          else
+            fail "the test profile did not load"
+          fi
+          if load apparmor/kakoi-nested; then
+            launch "$kakoi" -- true
+            [ "$code" -eq 0 ] || fail "nested profile: host exited $code"
+            reached "nested profile"
+            inside "${inner_bwrap[@]}"
+            [ "$code" -eq 0 ] || fail "nested profile: bwrap exited $code inside the isolation"
+            inside unshare -Ur true
+            [ "$code" -eq 0 ] || fail "nested profile: unshare -Ur exited $code inside the isolation"
+            if [ "$own_loaded" -eq 1 ]; then
+              inside "$own" . /proc/self/attr/current
+              grep -qF 'kakoi-ci-own' "$out" || fail "nested profile: the program lost its own profile"
+            fi
+            sudo apparmor_parser -R "$RUNNER_TEMP/kakoi.apparmor"
+          else
+            fail "apparmor/kakoi-nested did not load"
+          fi
+          if [ "$own_loaded" -eq 1 ]; then
+            sudo apparmor_parser -R "$RUNNER_TEMP/own.apparmor"
+          fi
           sudo apparmor_parser -R "$profile"
 
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          launch "$kakoi" --policy-file "$policy" -- python3 -c "$reach"
-          [ "$code" -eq 0 ] || fail "unrestricted: filtered exited $code"
-          grep -qF 'served by the runner' "$out" || fail "unrestricted: the allowed server was not reached"
+          reached "unrestricted"
 
           exit "$failed"
 

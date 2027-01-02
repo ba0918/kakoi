@@ -1,0 +1,37 @@
+# Lets kakoi and what it starts, including the commands inside the isolation,
+# create user namespaces and hold capabilities there: Ubuntu's restriction on
+# unprivileged user namespaces no longer holds them. The exception is a program
+# with an AppArmor profile of its own, which keeps it and stays limited by it.
+#
+# Change the path on the `profile` line to where your kakoi is; see
+# docs/getting-started.md.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile kakoi /usr/local/bin/kakoi flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+
+  # A program with a profile of its own keeps it, stacked with this one; a
+  # program without one keeps this profile.
+  allow pix /** -> &kakoi,
+
+  # Ubuntu's bwrap profile denies capabilities to whatever bwrap starts, so
+  # bwrap is kept out of it.
+  allow ix /usr/bin/bwrap,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/kakoi>
+}

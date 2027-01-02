@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- Two AppArmor profiles for Ubuntu with the restriction on unprivileged user namespaces on, so
+  that `filtered` no longer needs that restriction turned off for the whole machine.
+  `apparmor/kakoi` allows `filtered` and, together with Ubuntu's profile for `bwrap`, keeps the
+  restriction on commands inside the isolation. `apparmor/kakoi-nested` also lets commands
+  inside the isolation create user namespaces, for CLIs that carry a sandbox of their own. They
+  are files in the repository: Kakoi does not install them, and the release archive does not
+  contain them.
+  [Getting started](docs/getting-started.md#allowing-the-user-namespace-on-ubuntu-2404-and-later)
+  has the steps.
+
 ## [0.8.2] - 2026-12-25
 
 ### Security
